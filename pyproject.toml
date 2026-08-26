@@ -1,0 +1,21 @@
+[project]
+name = "mctx-seq-example"
+version = "0.1.0"
+description = "Example of using DeepMind's mctx to prioritize `seq | rg 0 | wc -l` range jobs by reward (zero-line count) vs. cost (execution time)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "jax>=0.4.20",
+    "mctx>=0.0.5",
+    "numpy>=1.24",
+]
+
+[project.scripts]
+mctx-seq = "mctx_seq.main:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["mctx_seq*"]
