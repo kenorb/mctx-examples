@@ -15,7 +15,9 @@ GraphViz DOT (and renders PNG/SVG when graphviz is installed).
 **Contents:**
 [Setup](#setup) · [Quick start](#quick-start) · [Tests](#running-the-tests) ·
 [mctx-seq](#mctx-seq) · [mctx-tsp](#mctx-tsp) · [mctx-maze](#mctx-maze) ·
-[Visualization](#search-tree-visualization) · [Layout](#project-layout)
+[Visualization](#search-tree-visualization) ·
+[Official examples](#comparison-with-the-official-mctx-examples) ·
+[Layout](#project-layout)
 
 ## Requirements
 
@@ -415,6 +417,61 @@ already-executed range shows up as `R: -1.000` edges deeper in the tree.
 Note: generated `.dot`/`.png`/`.svg` files are gitignored; use
 `git add -f` (or a `!` negation rule in `.gitignore`) if you want to commit
 a rendered tree.
+
+---
+
+# Comparison with the official mctx examples
+
+The mctx repo ships two official demos —
+[`visualization_demo.py`](https://github.com/google-deepmind/mctx/blob/main/examples/visualization_demo.py)
+(a table-driven toy environment rendered with pygraphviz) and
+[`policy_improvement_demo.py`](https://github.com/google-deepmind/mctx/blob/main/examples/policy_improvement_demo.py)
+(demonstrating Gumbel MuZero's policy-improvement guarantee on a random
+bandit). This project follows the same core patterns: table-driven
+`recurrent_fn` dynamics (like the visualization demo's
+`transition_matrix[s, a]` / `rewards[s, a]` tables) and
+`gumbel_muzero_policy` as the search entry point. Our DOT exporter
+(`mctx_seq/viz.py`) is deliberately dependency-free where the official demo
+hard-requires pygraphviz.
+
+## Recommended reuses (not yet implemented)
+
+Ideas from the official examples that would improve this project, kept here
+as a to-do list:
+
+1. **`tree.summary()`** — mctx's built-in root-statistics extractor returns
+   `visit_counts`, `visit_probs`, `value`, and `qvalues` in one call. It
+   could replace the manual `tree.children_visits[0, Tree.ROOT_INDEX]`
+   indexing in `mctx_seq/search.py`, and the Q-values (the principled
+   per-action value estimate, unaffected by exploration noise at the root)
+   could be added as a column in the `plan` ranking table.
+
+2. **Richer tree annotations** — the official demo labels edges with
+   Q-values (`tree.qvalues(node_index)`) and prior probabilities
+   (`softmax(children_prior_logits)`), and nodes with reward and discount.
+   Adding these to `mctx_seq/viz.py` would match its info density.
+
+3. **Explicit `qtransform`** — the policy-improvement demo passes
+   `qtransform_completed_by_mix_value(use_mixed_value=False)` when the root
+   value is exactly known rather than estimated. Our table-driven rewards
+   make root values exact, so mctx-seq and mctx-tsp qualify; the default
+   (mixed value) is meant for noisy learned value functions like mctx-maze's.
+
+4. **Policy-improvement test** — the demo verifies that the search-selected
+   action beats the prior policy's action *under the same Gumbel noise*
+   (via `tree.extra_data.root_gumbel`). Porting this as a test would give a
+   stronger correctness guarantee than our fixed-ranking assertions: it
+   checks the improvement property itself, not one seed's outcome.
+
+5. **Optimistic initial values** — the visualization demo initializes values
+   above any reachable return ("to encourage exploration"). Could be worth
+   experimenting with in mctx-seq's `run` mode, where unmeasured ranges
+   currently get neutral mean-based estimates.
+
+Consciously *not* adopted: `absl` flags (argparse suffices), `pygraphviz`
+(our text-based DOT export with optional `dot` rendering is more portable),
+and `chex` shape assertions (fine for a library, an extra dependency for a
+demo).
 
 ---
 
