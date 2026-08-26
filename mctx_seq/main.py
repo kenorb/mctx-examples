@@ -1,12 +1,19 @@
 """CLI entry point.
 
-Measures `seq START END | rg 0 | wc -l` over a set of ranges, then runs an
-mctx (Gumbel MuZero) search to decide which range should be prioritized when
-trading zero-line yield against execution time.
+Subcommands:
+
+  plan    Measure every range once, then run one mctx search and print the
+          priority ranking. Measurements are stored in SQLite.
+  run     Follow-up mode: sequentially execute ranges in the mctx-recommended
+          order, re-measuring and re-planning after each step. Estimates for
+          not-yet-measured ranges come from the SQLite history (or are
+          extrapolated from observed rates).
+  report  Show what has been accumulated in the SQLite database.
 
 Usage:
-    python -m mctx_seq.main --total 10000000 --interval 1000000
-    python -m mctx_seq.main --total 100000 --interval 10000 --simulations 512
+    python -m mctx_seq.main plan --total 100000 --interval 10000
+    python -m mctx_seq.main run  --total 100000 --interval 10000 --steps 5
+    python -m mctx_seq.main report
 """
 
 from __future__ import annotations
@@ -15,12 +22,11 @@ import argparse
 
 from mctx_seq.measure import make_ranges, measure_ranges
 from mctx_seq.search import run_search
+from mctx_seq.sequential import print_summary, run_sequential
+from mctx_seq.store import Store
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="MCTS (mctx) prioritization of seq range-counting jobs."
-    )
+def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--total",
         type=int,
@@ -54,11 +60,50 @@ def main() -> None:
         "valuable so ordering matters (default: 0.7)",
     )
     parser.add_argument("--seed", type=int, default=42, help="PRNG seed")
-    args = parser.parse_args()
 
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="MCTS (mctx) prioritization of seq range-counting jobs."
+    )
+    parser.add_argument(
+        "--db",
+        default="results.sqlite",
+        help="path to the SQLite results database (default: results.sqlite)",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    plan = sub.add_parser(
+        "plan", help="measure all ranges once and print the mctx ranking"
+    )
+    _add_common_args(plan)
+
+    run = sub.add_parser(
+        "run",
+        help="sequentially execute ranges in recommended order, "
+        "re-planning after each step",
+    )
+    _add_common_args(run)
+    run.add_argument(
+        "--steps",
+        type=int,
+        default=None,
+        help="number of ranges to execute (default: all)",
+    )
+
+    sub.add_parser("report", help="show accumulated results from the database")
+    return parser
+
+
+def cmd_plan(args: argparse.Namespace, store: Store) -> None:
     ranges = make_ranges(total=args.total, interval=args.interval)
     print(f"Measuring {len(ranges)} ranges (interval={args.interval:,}):")
     stats = measure_ranges(ranges)
+
+    run_id = store.start_run("plan", args.total, args.interval, args.time_cost)
+    for s in stats:
+        store.record(run_id, None, s)
+    print(f"Stored {len(stats)} measurements in {store.path} (run #{run_id}).")
 
     print(
         f"\nRunning mctx Gumbel-MuZero search "
@@ -74,7 +119,10 @@ def main() -> None:
     )
 
     print("\nPriority ranking (best first):")
-    header = f"{'#':>3}  {'range':<24} {'zeros':>12} {'time':>8} {'net reward':>12} {'weight':>8} {'visits':>7}"
+    header = (
+        f"{'#':>3}  {'range':<24} {'zeros':>12} {'time':>8} "
+        f"{'net reward':>12} {'weight':>8} {'visits':>7}"
+    )
     print(header)
     print("-" * len(header))
     for rank, action in enumerate(result.ranking, start=1):
@@ -92,6 +140,63 @@ def main() -> None:
         f"\nmctx recommends executing `{best.label}` first "
         f"({best.zero_lines:,} zero-lines in {best.seconds:.3f}s)."
     )
+
+
+def cmd_run(args: argparse.Namespace, store: Store) -> None:
+    ranges = make_ranges(total=args.total, interval=args.interval)
+    print(
+        f"Sequential mode: {len(ranges)} ranges (interval={args.interval:,}), "
+        f"re-planning after each execution."
+    )
+    records = run_sequential(
+        ranges,
+        store,
+        total=args.total,
+        interval=args.interval,
+        time_cost_scale=args.time_cost,
+        num_simulations=args.simulations,
+        discount_factor=args.discount,
+        seed=args.seed,
+        max_steps=args.steps,
+    )
+    print_summary(records, args.time_cost, args.discount)
+
+
+def cmd_report(args: argparse.Namespace, store: Store) -> None:
+    rows = store.report_rows()
+    if not rows:
+        print(f"No measurements stored in {store.path} yet.")
+        return
+
+    print(f"Per-range averages in {store.path}:")
+    header = (
+        f"{'range':<24} {'samples':>8} {'avg zeros':>12} {'avg time':>10}"
+    )
+    print(header)
+    print("-" * len(header))
+    for start, end, samples, zeros, seconds in rows:
+        label = f"seq {start} {end}"
+        print(
+            f"{label:<24} {samples:>8} {zeros:>12,.0f} {seconds:>9.3f}s"
+        )
+
+    print("\nRecent runs:")
+    for run_id, mode, total, interval, time_cost, created, n in store.recent_runs():
+        print(
+            f"  #{run_id:<4} {mode:<5} total={total:,} interval={interval:,} "
+            f"time_cost={time_cost} at {created} ({n} measurements)"
+        )
+
+
+def main() -> None:
+    args = _build_parser().parse_args()
+    with Store(args.db) as store:
+        if args.command == "plan":
+            cmd_plan(args, store)
+        elif args.command == "run":
+            cmd_run(args, store)
+        elif args.command == "report":
+            cmd_report(args, store)
 
 
 if __name__ == "__main__":

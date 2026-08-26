@@ -54,18 +54,26 @@ def run_search(
     num_simulations: int = 256,
     discount_factor: float = 0.7,
     seed: int = 42,
+    executed_mask: int = 0,
 ) -> SearchResult:
     """Run Gumbel-MuZero search over the measured ranges.
 
     Args:
-      stats: measured stats for every candidate range.
+      stats: measured (or estimated) stats for every candidate range.
       time_cost_scale: how many zero-lines one second of runtime costs.
       num_simulations: mctx simulation budget.
       discount_factor: per-step discount; < 1 makes earlier rewards more
         valuable, so higher-reward ranges are scheduled first.
       seed: PRNG seed.
+      executed_mask: bitmask of ranges already executed; those actions are
+        masked out at the root so the search plans only over the remainder.
     """
     num_actions = len(stats)
+    if num_actions > 31:
+        raise ValueError(
+            f"at most 31 ranges are supported (int32 bitmask state), "
+            f"got {num_actions}; use a larger --interval"
+        )
     rewards = _build_reward_table(stats, time_cost_scale)
 
     # Normalize rewards so mctx value scales stay well-behaved regardless of
@@ -74,6 +82,8 @@ def run_search(
     norm_rewards = rewards / scale
 
     all_done_mask = (1 << num_actions) - 1
+    if executed_mask == all_done_mask:
+        raise ValueError("all ranges already executed; nothing to plan")
 
     def recurrent_fn(params, rng_key, action, embedding):
         """embedding: [B] int32 bitmask of executed ranges."""
@@ -116,11 +126,17 @@ def run_search(
         )
 
     def make_root(batch_size: int = 1) -> mctx.RootFnOutput:
-        embedding = jnp.zeros((batch_size,), dtype=jnp.int32)
-        prior_logits = jnp.zeros((batch_size, num_actions), dtype=jnp.float32)
-        value = jnp.full(
-            (batch_size,), float(jnp.mean(norm_rewards)), dtype=jnp.float32
+        embedding = jnp.full((batch_size,), executed_mask, dtype=jnp.int32)
+        bits = jnp.left_shift(
+            jnp.int32(1), jnp.arange(num_actions, dtype=jnp.int32)
         )
+        done = (embedding[:, None] & bits[None, :]) != 0
+        prior_logits = jnp.where(done, -1e9, 0.0).astype(jnp.float32)
+        remaining = jnp.where(done, 0.0, norm_rewards[None, :])
+        n_remaining = jnp.maximum(
+            jnp.sum(~done, axis=-1).astype(jnp.float32), 1.0
+        )
+        value = jnp.sum(remaining, axis=-1) / n_remaining
         return mctx.RootFnOutput(
             prior_logits=prior_logits, value=value, embedding=embedding
         )
@@ -143,7 +159,11 @@ def run_search(
         tree.children_visits[0, mctx.Tree.ROOT_INDEX]
     )
 
-    ranking = list(np.argsort(-action_weights))
+    ranking = [
+        int(a)
+        for a in np.argsort(-action_weights)
+        if not (executed_mask >> int(a)) & 1
+    ]
     return SearchResult(
         best_action=int(policy_output.action[0]),
         action_weights=action_weights,

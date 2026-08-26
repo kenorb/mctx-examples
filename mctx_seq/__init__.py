@@ -11,6 +11,8 @@ ranges to schedule so that high-yield / low-cost ranges are prioritized.
 
 from mctx_seq.measure import RangeStats, measure_range, make_ranges
 from mctx_seq.search import run_search, SearchResult
+from mctx_seq.sequential import run_sequential, StepRecord
+from mctx_seq.store import Store
 
 __all__ = [
     "RangeStats",
@@ -18,4 +20,7 @@ __all__ = [
     "make_ranges",
     "run_search",
     "SearchResult",
+    "run_sequential",
+    "StepRecord",
+    "Store",
 ]
