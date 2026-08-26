@@ -45,24 +45,41 @@ def _grep_command() -> List[str]:
 
 def measure_range(start: int, end: int) -> RangeStats:
     """Execute `seq start end | rg 0 | wc -l` and time it."""
+    if start > end:
+        raise ValueError(f"start ({start}) must be <= end ({end})")
+
     t0 = time.perf_counter()
 
     seq = subprocess.Popen(
-        ["seq", str(start), str(end)], stdout=subprocess.PIPE
+        ["seq", str(start), str(end)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
     grep = subprocess.Popen(
-        _grep_command(), stdin=seq.stdout, stdout=subprocess.PIPE
+        _grep_command(),
+        stdin=seq.stdout,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
-    seq.stdout.close()  # allow SIGPIPE to propagate to seq
+    if seq.stdout:
+        seq.stdout.close()  # allow SIGPIPE to propagate to seq
+
     wc = subprocess.run(
-        ["wc", "-l"], stdin=grep.stdout, capture_output=True, text=True
+        ["wc", "-l"],
+        stdin=grep.stdout,
+        capture_output=True,
+        text=True,
+        check=True,
     )
-    grep.stdout.close()
+    if grep.stdout:
+        grep.stdout.close()
+
     seq.wait()
     grep.wait()
 
     seconds = time.perf_counter() - t0
-    zero_lines = int(wc.stdout.strip())
+    raw_output = wc.stdout.strip()
+    zero_lines = int(raw_output) if raw_output else 0
     return RangeStats(start=start, end=end, zero_lines=zero_lines, seconds=seconds)
 
 
@@ -70,6 +87,11 @@ def make_ranges(
     total: int = 10_000_000, interval: int = 1_000_000
 ) -> List[Tuple[int, int]]:
     """Split [1, total] into consecutive (start, end) ranges of `interval`."""
+    if total < 1:
+        raise ValueError(f"total must be at least 1, got {total}")
+    if interval < 1:
+        raise ValueError(f"interval must be at least 1, got {interval}")
+
     ranges: List[Tuple[int, int]] = []
     start = 1
     while start <= total:

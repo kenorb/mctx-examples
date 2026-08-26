@@ -104,7 +104,9 @@ def run_search(
             jnp.int32(1), jnp.arange(num_actions, dtype=jnp.int32)
         )
         done_next = (next_embedding[:, None] & bits[None, :]) != 0
-        prior_logits = jnp.where(done_next, -1e9, 0.0).astype(jnp.float32)
+        prior_logits = jnp.where(
+            done_next, -1e9, norm_rewards[None, :]
+        ).astype(jnp.float32)
 
         # Crude value estimate: mean normalized reward of remaining ranges.
         remaining = jnp.where(done_next, 0.0, norm_rewards[None, :])
@@ -125,13 +127,17 @@ def run_search(
             next_embedding,
         )
 
+    bits = jnp.left_shift(
+        jnp.int32(1), jnp.arange(num_actions, dtype=jnp.int32)
+    )
+    root_invalid = (jnp.array([executed_mask])[:, None] & bits[None, :]) != 0
+
     def make_root(batch_size: int = 1) -> mctx.RootFnOutput:
         embedding = jnp.full((batch_size,), executed_mask, dtype=jnp.int32)
-        bits = jnp.left_shift(
-            jnp.int32(1), jnp.arange(num_actions, dtype=jnp.int32)
-        )
         done = (embedding[:, None] & bits[None, :]) != 0
-        prior_logits = jnp.where(done, -1e9, 0.0).astype(jnp.float32)
+        prior_logits = jnp.where(
+            done, -1e9, norm_rewards[None, :]
+        ).astype(jnp.float32)
         remaining = jnp.where(done, 0.0, norm_rewards[None, :])
         n_remaining = jnp.maximum(
             jnp.sum(~done, axis=-1).astype(jnp.float32), 1.0
@@ -148,6 +154,7 @@ def run_search(
         root=make_root(),
         recurrent_fn=recurrent_fn,
         num_simulations=num_simulations,
+        invalid_actions=root_invalid,
         max_num_considered_actions=num_actions,
     )
 
@@ -164,8 +171,9 @@ def run_search(
         for a in np.argsort(-action_weights)
         if not (executed_mask >> int(a)) & 1
     ]
+    best_action = ranking[0] if ranking else int(policy_output.action[0])
     return SearchResult(
-        best_action=int(policy_output.action[0]),
+        best_action=best_action,
         action_weights=action_weights,
         visit_counts=root_children_visits,
         ranking=ranking,

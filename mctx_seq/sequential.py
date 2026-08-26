@@ -99,7 +99,7 @@ def run_sequential(
         f"measurement(s), {known}/{len(ranges)} of this session's ranges known."
     )
 
-    steps = min(max_steps or len(ranges), len(ranges))
+    steps = len(ranges) if max_steps is None else min(max_steps, len(ranges))
     executed_mask = 0
     records: List[StepRecord] = []
 

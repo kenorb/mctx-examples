@@ -42,13 +42,19 @@ available, otherwise plain `grep`.
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-pip install -e .
+pip install -e ".[dev]"
+```
+
+To run the test suite:
+
+```sh
+pytest
 ```
 
 ## Usage
 
 There are three subcommands. All measurements are persisted to a SQLite
-database (`results.sqlite` by default, override with `--db PATH`).
+database (`db/results.sqlite` by default, override with `--db PATH`).
 
 ### `plan` — measure everything once, rank with one search
 
@@ -99,7 +105,7 @@ mctx-seq run --total 100000 --interval 10000
 mctx-seq run --total 100000 --interval 10000 --steps 3
 
 # Use a dedicated database for this experiment
-mctx-seq --db experiment.sqlite run --total 100000 --interval 10000
+mctx-seq --db db/experiment.sqlite run --total 100000 --interval 10000
 ```
 
 At each step the planner's reward estimates come from, in order of trust:
@@ -132,7 +138,7 @@ Example `run` output:
 
 ```
 Sequential mode: 10 ranges (interval=10,000), re-planning after each execution.
-Loaded history from results.sqlite: 14 measurement(s), 10/10 of this session's ranges known.
+Loaded history from db/results.sqlite: 14 measurement(s), 10/10 of this session's ranges known.
 
 Step 1/3: mctx picks `seq 60001 70000` (est. 3,439 zeros, 0.003s, net 3,435.9; from history)
   measured: 3,439 zeros in 0.003s (net 3,435.7)

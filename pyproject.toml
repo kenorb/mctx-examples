@@ -10,6 +10,11 @@ dependencies = [
     "numpy>=1.24",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+]
+
 [project.scripts]
 mctx-seq = "mctx_seq.main:main"
 
@@ -19,3 +24,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["mctx_seq*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

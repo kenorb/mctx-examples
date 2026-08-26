@@ -68,8 +68,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--db",
-        default="results.sqlite",
-        help="path to the SQLite results database (default: results.sqlite)",
+        default="db/results.sqlite",
+        help="path to the SQLite results database (default: db/results.sqlite)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -95,8 +95,19 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def cmd_plan(args: argparse.Namespace, store: Store) -> None:
+def _validate_ranges(ranges: list[tuple[int, int]], parser: argparse.ArgumentParser) -> None:
+    if not ranges:
+        parser.error("No ranges to process. Check --total and --interval.")
+    if len(ranges) > 31:
+        parser.error(
+            f"Cannot schedule {len(ranges)} ranges at once with mctx (maximum 31 "
+            f"due to int32 state bitmask). Please increase --interval or decrease --total."
+        )
+
+
+def cmd_plan(args: argparse.Namespace, store: Store, parser: argparse.ArgumentParser) -> None:
     ranges = make_ranges(total=args.total, interval=args.interval)
+    _validate_ranges(ranges, parser)
     print(f"Measuring {len(ranges)} ranges (interval={args.interval:,}):")
     stats = measure_ranges(ranges)
 
@@ -142,8 +153,11 @@ def cmd_plan(args: argparse.Namespace, store: Store) -> None:
     )
 
 
-def cmd_run(args: argparse.Namespace, store: Store) -> None:
+def cmd_run(args: argparse.Namespace, store: Store, parser: argparse.ArgumentParser) -> None:
     ranges = make_ranges(total=args.total, interval=args.interval)
+    _validate_ranges(ranges, parser)
+    if args.steps is not None and args.steps < 1:
+        parser.error(f"--steps must be at least 1, got {args.steps}")
     print(
         f"Sequential mode: {len(ranges)} ranges (interval={args.interval:,}), "
         f"re-planning after each execution."
@@ -189,12 +203,13 @@ def cmd_report(args: argparse.Namespace, store: Store) -> None:
 
 
 def main() -> None:
-    args = _build_parser().parse_args()
+    parser = _build_parser()
+    args = parser.parse_args()
     with Store(args.db) as store:
         if args.command == "plan":
-            cmd_plan(args, store)
+            cmd_plan(args, store, parser)
         elif args.command == "run":
-            cmd_run(args, store)
+            cmd_run(args, store, parser)
         elif args.command == "report":
             cmd_report(args, store)
 

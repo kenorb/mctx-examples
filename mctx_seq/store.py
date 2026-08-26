@@ -8,6 +8,7 @@ invocations of the CLI.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from typing import Dict, List, Optional, Tuple
 
@@ -42,8 +43,11 @@ CREATE INDEX IF NOT EXISTS idx_measurements_range
 class Store:
     """Thin wrapper around a SQLite database of range measurements."""
 
-    def __init__(self, path: str = "results.sqlite") -> None:
+    def __init__(self, path: str = "db/results.sqlite") -> None:
         self.path = path
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         self.conn = sqlite3.connect(path)
         self.conn.executescript(_SCHEMA)
         self.conn.commit()
