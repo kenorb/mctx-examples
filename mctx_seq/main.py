@@ -77,6 +77,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "plan", help="measure all ranges once and print the mctx ranking"
     )
     _add_common_args(plan)
+    plan.add_argument(
+        "--render",
+        default=None,
+        metavar="PATH",
+        help="write the search tree to PATH (.dot always works; "
+        ".png/.svg/.pdf need the graphviz `dot` binary)",
+    )
 
     run = sub.add_parser(
         "run",
@@ -151,6 +158,17 @@ def cmd_plan(args: argparse.Namespace, store: Store, parser: argparse.ArgumentPa
         f"\nmctx recommends executing `{best.label}` first "
         f"({best.zero_lines:,} zero-lines in {best.seconds:.3f}s)."
     )
+
+    if args.render:
+        from mctx_seq.viz import save_tree
+
+        written = save_tree(
+            result.tree,
+            [s.label for s in stats],
+            args.render,
+            title="mctx-seq search tree",
+        )
+        print(f"Search tree written to {written}")
 
 
 def cmd_run(args: argparse.Namespace, store: Store, parser: argparse.ArgumentParser) -> None:

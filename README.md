@@ -1,8 +1,22 @@
-# mctx-seq-example
+# mctx-example
 
-An example project showing how to use [DeepMind's `mctx`](https://github.com/google-deepmind/mctx)
-(JAX-native Monte Carlo Tree Search, MuZero/Gumbel-MuZero style) to prioritize
-shell jobs by **reward vs. cost**.
+Example projects showing how to use [DeepMind's `mctx`](https://github.com/google-deepmind/mctx)
+(JAX-native Monte Carlo Tree Search, MuZero/Gumbel-MuZero style):
+
+| Example | CLI | What it demonstrates |
+|---|---|---|
+| **mctx-seq** | `mctx-seq` | Prioritizing shell jobs by measured reward vs. cost, with SQLite history and sequential re-planning |
+| **mctx-tsp** | `mctx-tsp` | Traveling Salesman route planning — the combinatorial-optimization sibling of mctx-seq (same bitmask-state trick) |
+| **mctx-maze** | `mctx-maze` | AlphaZero-style learning: a policy/value network trained *from search results* on procedural mazes |
+
+All examples share a search-tree visualizer (`mctx_seq/viz.py`) that exports
+GraphViz DOT (and renders PNG/SVG when graphviz is installed).
+
+---
+
+# mctx-seq
+
+Prioritize shell jobs by **reward vs. cost**.
 
 ## The task
 
@@ -70,6 +84,11 @@ mctx-seq plan --time-cost 50000
 
 # Sharpen prioritization (lower discount = earlier rewards matter more)
 mctx-seq plan --discount 0.5
+
+# Export the search tree for inspection (.dot always works;
+# .png/.svg additionally need the graphviz `dot` binary installed)
+mctx-seq plan --render tree.dot
+mctx-seq plan --render tree.png
 ```
 
 ### `run` — sequential follow-up mode (execute → re-measure → re-plan)
@@ -162,6 +181,12 @@ Totals: 10,317 zero-lines in 0.008s | discounted return: 7,525.1
 | `mctx_seq/sequential.py` | Follow-up loop: execute → record → re-estimate → re-plan |
 | `mctx_seq/store.py`      | SQLite persistence (`runs`, `measurements` tables) |
 | `mctx_seq/main.py`       | CLI with `plan`, `run`, and `report` subcommands |
+| `mctx_seq/viz.py`        | mctx.Tree → GraphViz DOT export (shared by all examples) |
+| `mctx_tsp/tsp.py`        | TSP setup + nearest-neighbor and brute-force baselines |
+| `mctx_tsp/search.py`     | Per-leg Gumbel-MuZero tour planning (pytree embedding) |
+| `mctx_maze/env.py`       | Randomized-DFS maze generation + exact transition table |
+| `mctx_maze/net.py`       | Pure-JAX policy/value MLP + hand-rolled Adam |
+| `mctx_maze/train.py`     | AlphaZero loop: search targets → network training |
 
 ## How it maps onto mctx
 
@@ -186,4 +211,102 @@ rollouts. Here the model is a deterministic table:
   ranges the search prioritizes.
 
 In a real application, the reward table would be replaced by learned
-value/prior networks, and the embedding by a latent state.
+value/prior networks, and the embedding by a latent state — exactly what the
+`mctx-maze` example below demonstrates.
+
+---
+
+# mctx-tsp
+
+Traveling Salesman route planning — the formal sibling of `mctx-seq`:
+
+* **state** = `(current city, visited-cities bitmask)` pytree embedding,
+* **action** = which city to travel to next,
+* **reward** = negative travel distance (plus the closing edge back to the
+  start on the final leg, so the full cycle length is optimized),
+* **no discount** — unlike the `seq` scheduler, the total here genuinely
+  depends on the order, so ordering matters without any discounting.
+
+The tour is built with one Gumbel-MuZero search per leg, and compared
+against a nearest-neighbor baseline and (for ≤ 10 cities) the brute-force
+optimum:
+
+```sh
+mctx-tsp --cities 8 --simulations 256
+mctx-tsp --cities 12 --seed 7
+mctx-tsp --cities 8 --render tsp_tree.dot   # first decision's search tree
+```
+
+Example output (8 cities, seed 42):
+
+```
+mctx tour:             0 -> 4 -> 1 -> 6 -> 7 -> 2 -> 3 -> 5 -> 0
+  length: 2.7723
+nearest-neighbor tour: 0 -> 3 -> 5 -> 4 -> 1 -> 6 -> 7 -> 2 -> 0
+  length: 3.1576
+optimal tour:          0 -> 4 -> 1 -> 6 -> 7 -> 2 -> 3 -> 5 -> 0
+  length: 2.7723
+
+mctx is 0.00% above the optimum and 12.20% shorter than nearest-neighbor.
+```
+
+---
+
+# mctx-maze
+
+AlphaZero-style learning on procedural mazes (inspired by
+[kenjyoung/mctx_learning_demo](https://github.com/kenjyoung/mctx_learning_demo)).
+This is the "bridge" example: dynamics stay exact and table-driven (like
+`mctx-seq`), but the priors and values now come from a small policy/value
+network — pure JAX, no haiku/flax — trained from the search's own results:
+
+```
+search (mctx) → improved policy targets → train net → better search → ...
+```
+
+* Mazes are carved with randomized DFS (every cell reachable); dynamics are
+  distilled into a `transitions[cell, action] → next_cell` table.
+* Each move runs `gumbel_muzero_policy`; the returned `action_weights` are
+  the policy targets, discounted Monte-Carlo returns are the value targets.
+* A one-hidden-layer MLP (`mctx_maze/net.py`, with a hand-rolled Adam) maps
+  one-hot cell → policy logits + value.
+
+```sh
+mctx-maze --size 5 --episodes 100
+mctx-maze --size 6 --episodes 200 --simulations 32
+```
+
+Example run (5x5 maze, seed 42, optimal path 16 steps):
+
+```
+  episode   10: avg steps  100.0 | avg return  -7.990 | solve rate    0% | loss 3.2606
+  episode   50: avg steps   39.3 | avg return  -1.195 | solve rate   80% | loss 0.8724
+  episode  100: avg steps   16.0 | avg return   0.200 | solve rate  100% | loss 0.0389
+
+Evaluation (greedy rollouts with the trained network):
+  network only:   solved in 16 steps (optimal: 16)
+  network+search: solved in 16 steps (optimal: 16)
+```
+
+By the end, the *network alone* (no search at all) walks the optimal path —
+the knowledge produced by tree search has been distilled into the net.
+
+Note: some seeds generate serpentine mazes where random exploration rarely
+finds the goal within the default step budget; raise `--max-steps` and
+`--episodes` for those.
+
+---
+
+# Search-tree visualization
+
+`mctx_seq/viz.py` converts any `mctx.Tree` into GraphViz DOT text — nodes
+show visit counts and values, edges show actions, rewards, and child visits
+(ported in spirit from mctx's `examples/visualization_demo.py`, but with no
+pygraphviz dependency).
+
+* `--render out.dot` — always works, view online (e.g. GraphvizOnline) or
+  with any dot viewer.
+* `--render out.png` / `.svg` / `.pdf` — rendered via the `dot` binary when
+  graphviz is installed; otherwise falls back to writing `.dot`.
+
+Available on `mctx-seq plan --render` and `mctx-tsp --render`.

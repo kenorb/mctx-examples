@@ -20,7 +20,7 @@ and an improved policy, showing which range should be prioritized first.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Sequence
+from typing import Any, List, Sequence
 
 import jax
 import jax.numpy as jnp
@@ -38,6 +38,7 @@ class SearchResult:
     action_weights: np.ndarray
     visit_counts: np.ndarray
     ranking: List[int]  # action indices, best first (by action weight)
+    tree: Any = None  # the mctx.Tree, e.g. for visualization
 
 
 def _build_reward_table(
@@ -177,4 +178,5 @@ def run_search(
         action_weights=action_weights,
         visit_counts=root_children_visits,
         ranking=ranking,
+        tree=tree,
     )
