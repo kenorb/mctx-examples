@@ -12,6 +12,89 @@ Example projects showing how to use [DeepMind's `mctx`](https://github.com/googl
 All examples share a search-tree visualizer (`mctx_seq/viz.py`) that exports
 GraphViz DOT (and renders PNG/SVG when graphviz is installed).
 
+**Contents:**
+[Setup](#setup) · [Quick start](#quick-start) · [Tests](#running-the-tests) ·
+[mctx-seq](#mctx-seq) · [mctx-tsp](#mctx-tsp) · [mctx-maze](#mctx-maze) ·
+[Visualization](#search-tree-visualization) · [Layout](#project-layout)
+
+## Requirements
+
+- Python ≥ 3.10
+- `seq` / `wc` (coreutils — preinstalled on Linux/macOS); `rg` (ripgrep) is
+  used if available, otherwise plain `grep`
+- Optional: graphviz (`dot` binary) for rendering search trees as PNG/SVG
+
+## Setup
+
+### Option A — [`uv`](https://docs.astral.sh/uv/) (recommended)
+
+```sh
+uv venv .venv
+uv pip install --python .venv/bin/python -e ".[dev]"
+```
+
+> Note: `uv`-created venvs do **not** contain `pip` — that's normal. Use
+> `uv pip install ...` for any further installs; a bare `pip install` would
+> fall through to the system Python and fail with
+> `error: externally-managed-environment`.
+
+### Option B — standard `venv` + `pip`
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+> On Debian/Ubuntu, `python3 -m venv` requires the venv package first:
+> `sudo apt install python3.12-venv` (match your Python version). If venv
+> creation fails halfway, remove the broken directory (`rm -rf .venv`)
+> before retrying.
+
+### Running commands
+
+Either activate the venv once (`. .venv/bin/activate`) and use the bare
+command names (`mctx-seq`, `mctx-tsp`, `mctx-maze`, `pytest`), or prefix
+everything with `.venv/bin/` — both forms are equivalent:
+
+```sh
+.venv/bin/mctx-seq plan        # without activation
+mctx-seq plan                  # with activation
+python -m mctx_seq.main plan   # module form also works
+```
+
+The usage examples below assume an activated venv.
+
+## Quick start
+
+```sh
+# 1. Shell-job scheduler: measure ranges, rank, run sequentially, inspect
+mctx-seq plan --total 100000 --interval 10000
+mctx-seq run  --total 100000 --interval 10000 --steps 3
+mctx-seq report
+
+# 2. TSP: finds the optimal 8-city tour, beats nearest-neighbor by ~12%
+mctx-tsp --cities 8
+
+# 3. Maze: AlphaZero loop converges to the optimal path (~1 min on CPU)
+mctx-maze --size 5 --episodes 100
+
+# Bonus: export a search tree to GraphViz DOT
+mctx-seq plan --total 50000 --interval 10000 --render tree.dot
+```
+
+## Running the tests
+
+```sh
+pytest        # all ~37 tests, ~20 s on CPU
+pytest -v     # verbose, per-test names
+```
+
+The suite covers the measurement pipeline, SQLite store, search ranking and
+action masking, the sequential re-planning loop, the CLIs (via subprocess),
+TSP tour validity/optimality bounds, maze generation invariants, a training
+smoke test, and the DOT exporter.
+
 ---
 
 # mctx-seq
@@ -47,23 +130,6 @@ Besides one-shot planning (`plan`), there is a **sequential follow-up mode**
 (`run`) that executes ranges one at a time in the recommended order,
 re-measuring and re-planning after each step, with all results persisted to
 SQLite so later sessions pick up where previous ones left off.
-
-## Setup
-
-Requires Python ≥ 3.10 and `seq`/`wc` (coreutils). `rg` (ripgrep) is used if
-available, otherwise plain `grep`.
-
-```sh
-python -m venv .venv
-. .venv/bin/activate
-pip install -e ".[dev]"
-```
-
-To run the test suite:
-
-```sh
-pytest
-```
 
 ## Usage
 
@@ -151,8 +217,6 @@ mctx-seq report
 
 Prints per-range averages (sample counts, zeros, time) and recent runs.
 
-Or without installing: `python -m mctx_seq.main ...` (with deps installed).
-
 Example `run` output:
 
 ```
@@ -171,22 +235,6 @@ step  range                        est. net   actual net        zeros     time  
 ...
 Totals: 10,317 zero-lines in 0.008s | discounted return: 7,525.1
 ```
-
-## Project layout
-
-| File | Purpose |
-|------|---------|
-| `mctx_seq/measure.py`    | Runs the `seq \| rg 0 \| wc -l` pipelines and times them |
-| `mctx_seq/search.py`     | Table-driven `recurrent_fn` + Gumbel-MuZero search over ranges |
-| `mctx_seq/sequential.py` | Follow-up loop: execute → record → re-estimate → re-plan |
-| `mctx_seq/store.py`      | SQLite persistence (`runs`, `measurements` tables) |
-| `mctx_seq/main.py`       | CLI with `plan`, `run`, and `report` subcommands |
-| `mctx_seq/viz.py`        | mctx.Tree → GraphViz DOT export (shared by all examples) |
-| `mctx_tsp/tsp.py`        | TSP setup + nearest-neighbor and brute-force baselines |
-| `mctx_tsp/search.py`     | Per-leg Gumbel-MuZero tour planning (pytree embedding) |
-| `mctx_maze/env.py`       | Randomized-DFS maze generation + exact transition table |
-| `mctx_maze/net.py`       | Pure-JAX policy/value MLP + hand-rolled Adam |
-| `mctx_maze/train.py`     | AlphaZero loop: search targets → network training |
 
 ## How it maps onto mctx
 
@@ -307,6 +355,85 @@ pygraphviz dependency).
 * `--render out.dot` — always works, view online (e.g. GraphvizOnline) or
   with any dot viewer.
 * `--render out.png` / `.svg` / `.pdf` — rendered via the `dot` binary when
-  graphviz is installed; otherwise falls back to writing `.dot`.
+  graphviz is installed; otherwise falls back to writing `.dot` (with a
+  note, never an error).
 
 Available on `mctx-seq plan --render` and `mctx-tsp --render`.
+
+## Exporting a `.dot` file (no extra dependencies)
+
+```sh
+# Via the CLIs
+mctx-tsp --cities 6 --render tree.dot
+mctx-seq plan --total 50000 --interval 10000 --render tree.dot
+
+# Or programmatically
+python -c "
+from mctx_seq.measure import RangeStats
+from mctx_seq.search import run_search
+from mctx_seq.viz import save_tree
+
+stats = [RangeStats(1, 100, 10, 0.01), RangeStats(101, 200, 19, 0.01)]
+result = run_search(stats, num_simulations=16, seed=0)
+save_tree(result.tree, [s.label for s in stats], 'tree.dot')
+"
+```
+
+## Rendering to `.png` / `.svg`
+
+Install graphviz first:
+
+```sh
+sudo apt install graphviz     # Debian/Ubuntu
+brew install graphviz         # macOS
+```
+
+Then either request the image format directly, or convert an existing
+`.dot` file:
+
+```sh
+mctx-tsp --cities 6 --render tree.png    # rendered directly
+
+dot -Tpng tree.dot -o tree.png           # convert an existing .dot
+dot -Tsvg tree.dot -o tree.svg           # svg scales better for big trees
+```
+
+## Viewing without installing anything
+
+Paste the `.dot` file contents into an online renderer such as
+[GraphvizOnline](https://dreampuf.github.io/GraphvizOnline/) or
+[edotor.net](https://edotor.net) — the exported text is standard DOT and
+renders as-is.
+
+## Reading the tree
+
+Nodes show visit counts and value estimates (the root is shaded); edges show
+the action label, the transition reward `R`, and the child's visit count
+`N`. Well-masked invalid actions are easy to spot: re-picking an
+already-executed range shows up as `R: -1.000` edges deeper in the tree.
+
+Note: generated `.dot`/`.png`/`.svg` files are gitignored; use
+`git add -f` (or a `!` negation rule in `.gitignore`) if you want to commit
+a rendered tree.
+
+---
+
+# Project layout
+
+| File | Purpose |
+|------|---------|
+| `mctx_seq/measure.py`    | Runs the `seq \| rg 0 \| wc -l` pipelines and times them |
+| `mctx_seq/search.py`     | Table-driven `recurrent_fn` + Gumbel-MuZero search over ranges |
+| `mctx_seq/sequential.py` | Follow-up loop: execute → record → re-estimate → re-plan |
+| `mctx_seq/store.py`      | SQLite persistence (`runs`, `measurements` tables) |
+| `mctx_seq/main.py`       | mctx-seq CLI with `plan`, `run`, and `report` subcommands |
+| `mctx_seq/viz.py`        | mctx.Tree → GraphViz DOT export (shared by all examples) |
+| `mctx_tsp/tsp.py`        | TSP setup + nearest-neighbor and brute-force baselines |
+| `mctx_tsp/search.py`     | Per-leg Gumbel-MuZero tour planning (pytree embedding) |
+| `mctx_tsp/main.py`       | mctx-tsp CLI |
+| `mctx_maze/env.py`       | Randomized-DFS maze generation + exact transition table |
+| `mctx_maze/net.py`       | Pure-JAX policy/value MLP + hand-rolled Adam |
+| `mctx_maze/train.py`     | AlphaZero loop: search targets → network training |
+| `mctx_maze/main.py`      | mctx-maze CLI |
+| `tests/`                 | pytest suite covering all of the above |
+| `db/`                    | SQLite databases (gitignored) |

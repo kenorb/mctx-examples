@@ -6,3 +6,6 @@ venv/
 build/
 dist/
 .pytest_cache/
+*.dot
+*.png
+*.svg
